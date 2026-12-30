@@ -1,0 +1,6 @@
+{
+  "name": "Postly – LinkedIn Post Creator",
+  "description": "A modern, midnight-black LinkedIn post creator prototype with simulated verification, authentication, and a clean workspace dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
