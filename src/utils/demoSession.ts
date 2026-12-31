@@ -2,16 +2,18 @@
  * Demo-only client-side session persistence for the POSTLY frontend prototype.
  *
  * NOTE: This module uses browser localStorage strictly to simulate persistent
- * login state for demonstration purposes. It is intentionally kept separate
- * from real production authentication (no tokens, cookies, or password storage).
+ * LinkedIn OAuth connection state for demonstration purposes. It is kept
+ * separate from real production authentication and never stores passwords.
  */
 
 export const DEMO_SESSION_KEY = 'postly_demo_session_v1';
 
 export interface DemoSession {
   kind: 'demo-local-session';
+  provider?: 'linkedin-oauth-demo';
   name: string;
   email: string;
+  headline?: string;
   signedInAt: string;
 }
 
@@ -55,11 +57,18 @@ export function loadDemoSession(): DemoSession | null {
   }
 }
 
-export function saveDemoSession(account: { name: string; email: string }): DemoSession | null {
+export function saveDemoSession(account: {
+  name: string;
+  email: string;
+  headline?: string;
+  provider?: 'linkedin-oauth-demo';
+}): DemoSession | null {
   const session: DemoSession = {
     kind: 'demo-local-session',
+    provider: account.provider ?? 'linkedin-oauth-demo',
     name: account.name.trim(),
     email: account.email.trim().toLowerCase(),
+    headline: account.headline,
     signedInAt: new Date().toISOString(),
   };
 

@@ -59,7 +59,16 @@ export const HelpSupportView: React.FC<HelpSupportViewProps> = ({ defaultEmail }
 
         <div className="divide-y divide-[#1F2B42] rounded-2xl border border-[#1F2B42] bg-[#0C111C] overflow-hidden">
           {filteredFaqs.length === 0 ? (
-            <p className="p-6 text-sm text-[#94A3B8]">No questions matched your search.</p>
+            <div className="p-6 text-center space-y-2.5">
+              <p className="text-sm text-[#94A3B8]">No questions matched your search.</p>
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                className="inline-flex min-h-[34px] items-center rounded-lg border border-[#2B3B5A] bg-[#111827] px-3 py-1.5 text-xs font-medium text-[#E2E8F0] hover:border-[#2E7BFF] hover:text-white cursor-pointer"
+              >
+                Clear search
+              </button>
+            </div>
           ) : (
             filteredFaqs.map((faq) => {
               const isOpen = openId === faq.id;

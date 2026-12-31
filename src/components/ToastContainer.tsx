@@ -13,7 +13,7 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismis
   return (
     <div
       aria-live="polite"
-      className="fixed bottom-5 right-5 z-50 flex w-[min(360px,calc(100vw-2.5rem))] flex-col gap-2.5 pointer-events-none"
+      className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-4 sm:right-5 lg:bottom-5 z-40 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2.5 pointer-events-none"
     >
       {toasts.map((toast) => {
         const Icon =

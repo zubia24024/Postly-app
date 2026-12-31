@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Copy, RotateCcw, Search, Trash2, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Copy, Plus, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import type { PostCategory, PostItem } from '../types';
 import { AnimatedCounter } from './AnimatedCounter';
 import { SecurityStatusLabel } from './SecurityStatusLabel';
@@ -9,6 +9,7 @@ interface HistoryViewProps {
   onReuseAsDraft: (post: PostItem) => void;
   onDeletePost: (id: string) => void;
   onCopyText: (text: string, label?: string) => void;
+  onCreateNew?: () => void;
 }
 
 const CATEGORIES: Array<'All' | PostCategory> = [
@@ -25,10 +26,20 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   onReuseAsDraft,
   onDeletePost,
   onCopyText,
+  onCreateNew,
 }) => {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'All' | PostCategory>('All');
   const [selectedPost, setSelectedPost] = useState<PostItem | null>(null);
+
+  useEffect(() => {
+    if (!selectedPost) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelectedPost(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedPost]);
 
   const filtered = posts.filter((post) => {
     const matchesCat = categoryFilter === 'All' || post.category === categoryFilter;
@@ -110,11 +121,38 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
       {/* High-density table */}
       {filtered.length === 0 ? (
-        <div className="rounded-2xl border border-[#1F2B42] bg-[#0C111C] p-10 text-center space-y-2">
-          <p className="text-sm font-medium text-white">No posts match your filter</p>
-          <p className="text-xs text-[#94A3B8]">
-            Adjust your search query or save a processed post from Create Post.
+        <div className="rounded-2xl border border-[#1F2B42] bg-[#0C111C] p-10 text-center space-y-3">
+          <p className="text-sm font-medium text-white">
+            {posts.length === 0 ? 'No published posts yet' : 'No posts match your filter'}
           </p>
+          <p className="text-xs text-[#94A3B8]">
+            {posts.length === 0
+              ? 'Create, scan, and review a post to build your history here.'
+              : 'Adjust your search query or save a processed post from Create Post.'}
+          </p>
+          {posts.length === 0 && onCreateNew ? (
+            <button
+              type="button"
+              onClick={onCreateNew}
+              className="mt-1 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#2E7BFF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D68EC] cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Create New Post
+            </button>
+          ) : (
+            (search.trim() !== '' || categoryFilter !== 'All') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setCategoryFilter('All');
+                }}
+                className="mt-1 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#2B3B5A] bg-[#111827] px-3.5 py-1.5 text-xs font-medium text-[#E2E8F0] hover:border-[#2E7BFF] hover:text-white cursor-pointer"
+              >
+                Reset filters
+              </button>
+            )
+          )}
         </div>
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-[#1F2B42] bg-[#0C111C]">
@@ -250,24 +288,33 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               {selectedPost.content}
             </p>
 
-            <div className="flex items-center justify-end gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <button
                 type="button"
-                onClick={() => onCopyText(selectedPost.content, 'Post copied')}
-                className="min-h-[40px] rounded-xl border border-[#1F2B42] px-4 py-2 text-xs font-medium text-[#CBD5E1] hover:text-white cursor-pointer"
+                onClick={() => setSelectedPost(null)}
+                className="min-h-[40px] rounded-xl border border-[#1F2B42] px-4 py-2 text-xs font-medium text-[#94A3B8] hover:text-white cursor-pointer"
               >
-                Copy text
+                Close
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onReuseAsDraft(selectedPost);
-                  setSelectedPost(null);
-                }}
-                className="min-h-[40px] rounded-xl bg-[#2E7BFF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D68EC] cursor-pointer"
-              >
-                Reuse as draft
-              </button>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onCopyText(selectedPost.content, 'Post copied')}
+                  className="min-h-[40px] rounded-xl border border-[#1F2B42] px-4 py-2 text-xs font-medium text-[#CBD5E1] hover:text-white cursor-pointer"
+                >
+                  Copy text
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onReuseAsDraft(selectedPost);
+                    setSelectedPost(null);
+                  }}
+                  className="min-h-[40px] rounded-xl bg-[#2E7BFF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D68EC] cursor-pointer"
+                >
+                  Reuse as draft
+                </button>
+              </div>
             </div>
           </div>
         </div>

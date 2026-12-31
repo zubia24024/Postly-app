@@ -45,6 +45,18 @@ export interface ScanResult {
   disclaimer: string;
 }
 
+export type MediaSourceType = 'device' | 'gallery' | 'online-demo' | 'url';
+
+export interface MediaAttachment {
+  id: string;
+  url: string;
+  title: string;
+  source: MediaSourceType;
+  attribution?: string;
+  licenseNote?: string;
+  fileType?: string;
+}
+
 export interface PostItem {
   id: string;
   title: string;
@@ -56,6 +68,7 @@ export interface PostItem {
   hasCoverImage?: boolean;
   selectedImageUrl?: string;
   selectedImageTitle?: string;
+  mediaItems?: MediaAttachment[];
   securityStatus?: SecurityStatus;
   findingsCount?: number;
   aiEnhancedContent?: string;
@@ -76,23 +89,42 @@ export interface LibraryTemplate {
 }
 
 export type InspirationCategory =
+  | 'Corporate'
+  | 'Pastel'
+  | 'Minimal'
+  | 'Dark'
+  | 'Creative'
   | 'Professional Announcements'
   | 'Personal Achievements'
   | 'Work Experiences'
-  | 'Technology and Innovation'
+  | 'Technology & Innovation'
   | 'Business Updates'
   | 'Career Development';
+
+export type DesignThemeTag =
+  | 'Light'
+  | 'Dark'
+  | 'Minimal'
+  | 'Pastel'
+  | 'Gradient'
+  | 'Corporate';
 
 export interface InspirationItem {
   id: string;
   title: string;
   category: InspirationCategory;
+  collections?: InspirationCategory[];
   imageUrl: string;
   description: string;
   designStyle: string;
+  themeLabel?: string;
   sampleCaption: string;
   postCategory: PostCategory;
   saved: boolean;
+  themes?: DesignThemeTag[];
+  colorSchemeId?: string;
+  palettePreview?: string[];
+  layoutType?: string;
 }
 
 export interface UserProfile {

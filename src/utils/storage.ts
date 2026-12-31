@@ -19,7 +19,9 @@ const STORAGE_KEYS = {
   user: 'postly_user_v1',
   posts: 'postly_posts_v2',
   templates: 'postly_templates_v1',
-  inspiration: 'postly_inspiration_v1',
+  inspiration: 'postly_inspiration_v3',
+  inspirationV2: 'postly_inspiration_v2',
+  inspirationLegacy: 'postly_inspiration_v1',
   prefs: 'postly_prefs_v1',
   accounts: 'postly_accounts_v1',
 } as const;
@@ -83,7 +85,27 @@ export function saveTemplates(templates: LibraryTemplate[]): void {
 }
 
 export function loadInspiration(): InspirationItem[] {
-  return readJson<InspirationItem[]>(STORAGE_KEYS.inspiration, INITIAL_INSPIRATION);
+  const existingV3 = readJson<InspirationItem[] | null>(STORAGE_KEYS.inspiration, null);
+  if (existingV3 && existingV3.length > 0) {
+    return existingV3;
+  }
+
+  // Migrate saved bookmark flags from v2 (or v1) while delivering all 26 designs
+  const prior =
+    readJson<InspirationItem[] | null>(STORAGE_KEYS.inspirationV2, null) ??
+    readJson<InspirationItem[] | null>(STORAGE_KEYS.inspirationLegacy, null);
+
+  if (!prior || prior.length === 0) {
+    return INITIAL_INSPIRATION;
+  }
+
+  const savedById = new Map(prior.map((item) => [item.id, item.saved]));
+  const merged = INITIAL_INSPIRATION.map((item) => ({
+    ...item,
+    saved: savedById.has(item.id) ? Boolean(savedById.get(item.id)) : item.saved,
+  }));
+  writeJson(STORAGE_KEYS.inspiration, merged);
+  return merged;
 }
 
 export function saveInspiration(items: InspirationItem[]): void {

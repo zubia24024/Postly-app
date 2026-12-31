@@ -5,7 +5,6 @@ import {
   Check,
   CheckCircle2,
   Copy,
-  Image as ImageIcon,
   MessageSquare,
   PencilLine,
   Repeat2,
@@ -20,6 +19,7 @@ import {
 } from 'lucide-react';
 import { APP_IMAGES } from '../data/sampleData';
 import type {
+  MediaAttachment,
   PostCategory,
   PostItem,
   ScanResult,
@@ -29,44 +29,103 @@ import type {
 } from '../types';
 import { enhancePostWithAI, type EnhancementOutput } from '../utils/postEnhancer';
 import { SAMPLE_RISKY_POST, scanPostContent } from '../utils/securityScanner';
+import type { LinkedInPublishReceipt } from '../utils/linkedinService';
+import { AddMediaSection } from './AddMediaSection';
+import { FinalReviewModal } from './FinalReviewModal';
+import { LinkedInLogo } from './LinkedInLogo';
 import { SafeImage } from './SafeImage';
 import { SecurityStatusLabel } from './SecurityStatusLabel';
+
+export interface DraftSavePayload {
+  id?: string;
+  title: string;
+  content: string;
+  category: PostCategory;
+  hasCoverImage: boolean;
+  selectedImageUrl?: string;
+  selectedImageTitle?: string;
+  mediaItems?: MediaAttachment[];
+  securityStatus: SecurityStatus;
+  findingsCount: number;
+  aiEnhancedContent?: string;
+}
 
 interface CreatePostViewProps {
   user: UserProfile;
   preferences: WorkspacePreferences;
   editingDraft: PostItem | null;
-  onSaveDraft: (payload: {
-    id?: string;
+  onSaveDraft: (payload: DraftSavePayload) => void;
+  onPublishPost: (payload: DraftSavePayload) => void;
+  onOpenInspiration: (snapshot: {
+    id: string;
     title: string;
-    content: string;
     category: PostCategory;
-    hasCoverImage: boolean;
-    selectedImageUrl?: string;
-    selectedImageTitle?: string;
-    securityStatus: SecurityStatus;
-    findingsCount: number;
+    content: string;
+    mediaItems: MediaAttachment[];
     aiEnhancedContent?: string;
   }) => void;
-  onPublishPost: (payload: {
-    id?: string;
-    title: string;
-    content: string;
-    category: PostCategory;
-    hasCoverImage: boolean;
-    selectedImageUrl?: string;
-    selectedImageTitle?: string;
-    securityStatus: SecurityStatus;
-    findingsCount: number;
-    aiEnhancedContent?: string;
-  }) => void;
-  onOpenInspiration: () => void;
   onCopyText: (text: string, label?: string) => void;
   onClearEditing: () => void;
 }
 
 const CATEGORIES: PostCategory[] = ['Insight', 'Story', 'Tip', 'Carousel', 'Announcement'];
 const MAX_LINKEDIN_CHARS = 3000;
+
+interface CombinedScanState {
+  status: 'red' | 'yellow' | 'green';
+  headlineResult: ScanResult;
+  bodyResult: ScanResult;
+  totalFindings: number;
+  scannedAt: string;
+  disclaimer: string;
+}
+
+function buildCombinedScan(headline: string, body: string): CombinedScanState {
+  const headlineResult = scanPostContent(headline);
+  const bodyResult = scanPostContent(body);
+  const status: 'red' | 'yellow' | 'green' =
+    headlineResult.status === 'red' || bodyResult.status === 'red'
+      ? 'red'
+      : headlineResult.status === 'yellow' || bodyResult.status === 'yellow'
+        ? 'yellow'
+        : 'green';
+
+  return {
+    status,
+    headlineResult,
+    bodyResult,
+    totalFindings: headlineResult.findings.length + bodyResult.findings.length,
+    scannedAt: bodyResult.scannedAt,
+    disclaimer:
+      'Simulated pattern scan covering your headline and post text only. Images are not scanned automatically — always double-check text and visuals manually before publishing.',
+  };
+}
+
+function deriveInitialMedia(draft: PostItem | null): MediaAttachment[] {
+  if (!draft) return [];
+  if (draft.mediaItems && draft.mediaItems.length > 0) return draft.mediaItems;
+  if (draft.selectedImageUrl) {
+    return [
+      {
+        id: `media-init-${draft.id || 'draft'}`,
+        url: draft.selectedImageUrl,
+        title: draft.selectedImageTitle || 'Attached visual',
+        source: 'gallery',
+      },
+    ];
+  }
+  if (draft.hasCoverImage) {
+    return [
+      {
+        id: `media-cover-${draft.id || 'draft'}`,
+        url: APP_IMAGES.editorialCover,
+        title: 'Editorial Prism Desk',
+        source: 'gallery',
+      },
+    ];
+  }
+  return [];
+}
 
 function renderHighlightedText(text: string, scanResult: ScanResult): React.ReactNode {
   if (!scanResult.findings.length) {
@@ -116,20 +175,18 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
   onCopyText,
   onClearEditing,
 }) => {
+  const headlineInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [title, setTitle] = useState(editingDraft?.title ?? '');
   const [category, setCategory] = useState<PostCategory>(editingDraft?.category ?? 'Insight');
   const [content, setContent] = useState(editingDraft?.content ?? '');
-  const [selectedImageUrl, setSelectedImageUrl] = useState<string | undefined>(
-    editingDraft?.selectedImageUrl ?? (editingDraft?.hasCoverImage ? APP_IMAGES.editorialCover : undefined)
-  );
-  const [selectedImageTitle, setSelectedImageTitle] = useState<string | undefined>(
-    editingDraft?.selectedImageTitle ?? (editingDraft?.hasCoverImage ? 'Editorial Prism Desk' : undefined)
+  const [mediaItems, setMediaItems] = useState<MediaAttachment[]>(() =>
+    deriveInitialMedia(editingDraft)
   );
 
   const [isScanning, setIsScanning] = useState(false);
-  const [scanResult, setScanResult] = useState<ScanResult | null>(null);
+  const [scanState, setScanState] = useState<CombinedScanState | null>(null);
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [enhancement, setEnhancement] = useState<EnhancementOutput | null>(
     editingDraft?.aiEnhancedContent
@@ -142,6 +199,9 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
   );
   const [manualEditActive, setManualEditActive] = useState(false);
   const [previewSource, setPreviewSource] = useState<'original' | 'enhanced'>('original');
+  const [reviewModalOpen, setReviewModalOpen] = useState(false);
+  const [reviewInitialSource, setReviewInitialSource] = useState<'original' | 'enhanced'>('original');
+  const [headlineError, setHeadlineError] = useState('');
   const [error, setError] = useState('');
   const [copiedKey, setCopiedKey] = useState<'original' | 'enhanced' | null>(null);
 
@@ -150,15 +210,8 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
       setTitle(editingDraft.title);
       setCategory(editingDraft.category);
       setContent(editingDraft.content);
-      setSelectedImageUrl(
-        editingDraft.selectedImageUrl ??
-          (editingDraft.hasCoverImage ? APP_IMAGES.editorialCover : undefined)
-      );
-      setSelectedImageTitle(
-        editingDraft.selectedImageTitle ??
-          (editingDraft.hasCoverImage ? 'Editorial Prism Desk' : undefined)
-      );
-      setScanResult(null);
+      setMediaItems(deriveInitialMedia(editingDraft));
+      setScanState(null);
       setEnhancement(
         editingDraft.aiEnhancedContent
           ? {
@@ -170,6 +223,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
       );
       setManualEditActive(false);
       setPreviewSource('original');
+      setHeadlineError('');
       setError('');
     }
   }, [editingDraft]);
@@ -179,14 +233,19 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
   const isOverLimit = charCount > MAX_LINKEDIN_CHARS;
   const isNearLimit = preferences.showCharWarning && charCount > 2600 && !isOverLimit;
 
-  const deriveTitle = (fallbackText?: string): string => {
-    const trimmed = title.trim();
-    if (trimmed) return trimmed;
-    const base = (fallbackText ?? content).trim().split('\n')[0] || 'Untitled post';
-    return base.length > 58 ? `${base.slice(0, 58).trim()}…` : base;
+  const validateHeadline = (): boolean => {
+    if (!title.trim()) {
+      setHeadlineError('Post Headline / Title is required before continuing.');
+      headlineInputRef.current?.focus();
+      headlineInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return false;
+    }
+    setHeadlineError('');
+    return true;
   };
 
   const handleScanPost = () => {
+    if (!validateHeadline()) return;
     if (!content.trim()) {
       setError('Write or paste your LinkedIn post before scanning.');
       return;
@@ -194,8 +253,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
     setError('');
     setIsScanning(true);
     window.setTimeout(() => {
-      const result = scanPostContent(content);
-      setScanResult(result);
+      setScanState(buildCombinedScan(title, content));
       setIsScanning(false);
     }, 520);
   };
@@ -204,24 +262,26 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
     setTitle('Project Apollo sprint update');
     setCategory('Announcement');
     setContent(SAMPLE_RISKY_POST);
-    setScanResult(null);
+    setScanState(null);
     setEnhancement(null);
     setManualEditActive(false);
     setPreviewSource('original');
+    setHeadlineError('');
     setError('');
   };
 
   const handleEnhanceWithAI = () => {
+    if (!validateHeadline()) return;
     if (!content.trim()) {
       setError('Write something first before enhancing.');
       return;
     }
-    const activeScan = scanResult ?? scanPostContent(content);
-    if (!scanResult) setScanResult(activeScan);
+    const activeScan = scanState ?? buildCombinedScan(title, content);
+    if (!scanState) setScanState(activeScan);
 
     setIsEnhancing(true);
     window.setTimeout(() => {
-      const output = enhancePostWithAI(content, activeScan);
+      const output = enhancePostWithAI(content, activeScan.bodyResult);
       setEnhancement(output);
       setPreviewSource('enhanced');
       setIsEnhancing(false);
@@ -235,28 +295,31 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
     textareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
-  const handleRemoveFindingFromOriginal = (findingId: string) => {
-    if (!scanResult) return;
-    const target = scanResult.findings.find((f) => f.id === findingId);
+  const handleRemoveFindingFromField = (field: 'headline' | 'body', findingId: string) => {
+    if (!scanState) return;
+    const sourceResult = field === 'headline' ? scanState.headlineResult : scanState.bodyResult;
+    const target = sourceResult.findings.find((f) => f.id === findingId);
     if (!target) return;
 
+    const currentText = field === 'headline' ? title : content;
+    const replacement = target.severity === 'high' ? '[removed]' : target.redactedPlaceholder;
     const updated =
-      content.slice(0, target.start) +
-      (target.severity === 'high' ? '[removed]' : target.redactedPlaceholder) +
-      content.slice(target.end);
+      currentText.slice(0, target.start) + replacement + currentText.slice(target.end);
 
-    setContent(updated);
-    // Automatically re-scan updated content so highlights stay exact
-    setScanResult(scanPostContent(updated));
+    if (field === 'headline') {
+      setTitle(updated);
+      setScanState(buildCombinedScan(updated, content));
+    } else {
+      setContent(updated);
+      setScanState(buildCombinedScan(title, updated));
+    }
   };
 
-  const handleSave = (
-    targetStatus: 'draft' | 'published',
-    useEnhancedVersion = false
-  ) => {
-    const textToSave = useEnhancedVersion && enhancement
-      ? enhancement.enhancedContent
-      : content;
+  const handleSave = (targetStatus: 'draft' | 'published', useEnhancedVersion = false) => {
+    if (!validateHeadline()) return;
+
+    const textToSave =
+      useEnhancedVersion && enhancement ? enhancement.enhancedContent : content;
 
     if (!textToSave.trim()) {
       setError('Write something in the editor before saving.');
@@ -267,20 +330,19 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
       return;
     }
 
-    const resultForSave = scanPostContent(textToSave);
-    const payload = {
+    const resultForSave = scanPostContent(`${title.trim()}\n\n${textToSave}`);
+    const payload: DraftSavePayload = {
       id:
         !useEnhancedVersion && editingDraft?.status === 'draft' && editingDraft.id
           ? editingDraft.id
           : undefined,
-      title: useEnhancedVersion
-        ? `${deriveTitle(content)} (AI Enhanced)`
-        : deriveTitle(textToSave),
+      title: useEnhancedVersion ? `${title.trim()} (AI Enhanced)` : title.trim(),
       content: textToSave.trim(),
       category,
-      hasCoverImage: Boolean(selectedImageUrl),
-      selectedImageUrl,
-      selectedImageTitle,
+      hasCoverImage: mediaItems.length > 0,
+      selectedImageUrl: mediaItems[0]?.url,
+      selectedImageTitle: mediaItems[0]?.title,
+      mediaItems,
       securityStatus: resultForSave.status as SecurityStatus,
       findingsCount: resultForSave.findings.length,
       aiEnhancedContent: !useEnhancedVersion ? enhancement?.enhancedContent : undefined,
@@ -293,16 +355,27 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
     }
   };
 
+  const handleOpenFinalReview = (source: 'original' | 'enhanced') => {
+    if (!validateHeadline()) return;
+    if (!content.trim()) {
+      setError('Write something in the editor before opening final review.');
+      return;
+    }
+    setError('');
+    setReviewInitialSource(source);
+    setReviewModalOpen(true);
+  };
+
   const handleReset = () => {
     setTitle('');
     setCategory('Insight');
     setContent('');
-    setSelectedImageUrl(undefined);
-    setSelectedImageTitle(undefined);
-    setScanResult(null);
+    setMediaItems([]);
+    setScanState(null);
     setEnhancement(null);
     setManualEditActive(false);
     setPreviewSource('original');
+    setHeadlineError('');
     setError('');
     onClearEditing();
   };
@@ -317,20 +390,31 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
     window.setTimeout(() => setCopiedKey(null), 1800);
   };
 
+  const handleBrowseGallery = () => {
+    onOpenInspiration({
+      id: editingDraft?.status === 'draft' && editingDraft.id ? editingDraft.id : '',
+      title,
+      category,
+      content,
+      mediaItems,
+      aiEnhancedContent: enhancement?.enhancedContent,
+    });
+  };
+
   const activePreviewText =
     previewSource === 'enhanced' && enhancement
       ? enhancement.enhancedContent.trim()
       : content.trim();
 
   const statusMeta =
-    scanResult?.status === 'red'
+    scanState?.status === 'red'
       ? {
           container: 'border-rose-500/40 bg-rose-500/8',
           icon: <ShieldAlert className="h-5 w-5 shrink-0 text-rose-400" />,
           heading: 'Red · Potentially confidential information detected',
           headingColor: 'text-rose-300',
         }
-      : scanResult?.status === 'yellow'
+      : scanState?.status === 'yellow'
         ? {
             container: 'border-amber-500/40 bg-amber-500/8',
             icon: <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400" />,
@@ -340,7 +424,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
         : {
             container: 'border-emerald-500/35 bg-emerald-500/8',
             icon: <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" />,
-            heading: 'Green · No issues detected by the available scanner',
+            heading: 'Green · No issues detected in headline or post text',
             headingColor: 'text-emerald-300',
           };
 
@@ -353,7 +437,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
             {editingDraft?.status === 'draft' && editingDraft.id ? 'Edit & scan draft' : 'Create & scan post'}
           </h1>
           <p className="text-sm text-[#94A3B8]">
-            Write freely, scan for sensitive details, and compare manual edits with a separate AI-enhanced version.
+            Add a required headline, write your post, attach visuals, and scan text for sensitive details before sharing.
           </p>
         </div>
 
@@ -389,8 +473,8 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                 )}
               </div>
               <SecurityStatusLabel
-                status={scanResult ? scanResult.status : editingDraft?.securityStatus ?? 'unscanned'}
-                findingsCount={scanResult?.findings.length ?? editingDraft?.findingsCount}
+                status={scanState ? scanState.status : editingDraft?.securityStatus ?? 'unscanned'}
+                findingsCount={scanState?.totalFindings ?? editingDraft?.findingsCount}
                 compact
               />
             </div>
@@ -398,16 +482,37 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
               <div className="sm:col-span-8 space-y-1">
                 <label htmlFor="post-title" className="block text-xs font-medium text-[#CBD5E1]">
-                  Internal title (optional)
+                  Post Headline / Title <span className="text-rose-400">*</span>
                 </label>
                 <input
+                  ref={headlineInputRef}
                   id="post-title"
                   type="text"
+                  required
+                  aria-required="true"
+                  aria-invalid={Boolean(headlineError)}
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Quarterly product update"
-                  className="h-10 w-full rounded-xl border border-[#1F2B42] bg-[#06090F] px-3.5 text-sm text-white placeholder-[#64748B] focus:border-[#2E7BFF] focus:outline-none focus:ring-2 focus:ring-[#2E7BFF]/20"
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    if (headlineError && e.target.value.trim()) setHeadlineError('');
+                    if (scanState && !manualEditActive) {
+                      setScanState(null);
+                    } else if (scanState && manualEditActive) {
+                      setScanState(buildCombinedScan(e.target.value, content));
+                    }
+                  }}
+                  placeholder="e.g. Key lessons from our latest product launch"
+                  className={`h-10 w-full rounded-xl border bg-[#06090F] px-3.5 text-sm text-white placeholder-[#64748B] focus:outline-none focus:ring-2 ${
+                    headlineError
+                      ? 'border-rose-500/70 focus:border-rose-400 focus:ring-rose-500/20'
+                      : 'border-[#1F2B42] focus:border-[#2E7BFF] focus:ring-[#2E7BFF]/20'
+                  }`}
                 />
+                {headlineError && (
+                  <p role="alert" className="text-[11px] font-medium text-rose-300">
+                    {headlineError}
+                  </p>
+                )}
               </div>
 
               <div className="sm:col-span-4 space-y-1">
@@ -441,11 +546,10 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                 onChange={(e) => {
                   setContent(e.target.value);
                   if (error) setError('');
-                  // Keep previous scan visible only until re-scan if editing manually; reset offsets gracefully
-                  if (scanResult && !manualEditActive) {
-                    setScanResult(null);
-                  } else if (scanResult && manualEditActive) {
-                    setScanResult(scanPostContent(e.target.value));
+                  if (scanState && !manualEditActive) {
+                    setScanState(null);
+                  } else if (scanState && manualEditActive) {
+                    setScanState(buildCombinedScan(title, e.target.value));
                   }
                 }}
                 placeholder="Write personal thoughts, professional experiences, company announcements, achievements, or project updates…"
@@ -469,49 +573,10 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
               </div>
             </div>
 
-            {/* Selected visual strip */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#1F2B42] pt-3.5">
-              {selectedImageUrl ? (
-                <div className="flex items-center gap-3 min-w-0">
-                  <SafeImage
-                    src={selectedImageUrl}
-                    alt={selectedImageTitle || 'Selected post visual'}
-                    className="h-10 w-16 shrink-0 rounded-lg border border-[#2B3B5A] object-cover"
-                  />
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-medium text-white">
-                      {selectedImageTitle || 'Attached visual'}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={onOpenInspiration}
-                      className="text-[11px] text-[#60A5FA] hover:text-[#93C5FD] cursor-pointer"
-                    >
-                      Change visual
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedImageUrl(undefined);
-                      setSelectedImageTitle(undefined);
-                    }}
-                    aria-label="Remove attached visual"
-                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#1F2B42] text-[#94A3B8] hover:text-rose-300 cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onOpenInspiration}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#1F2B42] bg-[#111827] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] hover:border-[#2E7BFF]/60 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <ImageIcon className="h-3.5 w-3.5 text-[#60A5FA]" />
-                  Add visual from gallery
-                </button>
-              )}
+              <p className="text-[11px] text-[#64748B]">
+                Scans both your headline and post text.
+              </p>
 
               <button
                 type="button"
@@ -530,7 +595,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                   <div className="animate-scan-sweep h-full w-1/3 rounded-full bg-[#2E7BFF]" />
                 </div>
                 <p className="text-xs text-[#94A3B8]">
-                  Checking for credentials, API keys, emails, and confidential wording…
+                  Checking headline and post content for credentials, API keys, emails, and confidential wording…
                 </p>
               </div>
             )}
@@ -545,8 +610,15 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
             )}
           </section>
 
+          {/* Complete Add Media section directly below editor */}
+          <AddMediaSection
+            mediaItems={mediaItems}
+            onChangeMedia={setMediaItems}
+            onOpenGallery={handleBrowseGallery}
+          />
+
           {/* Confidential detection results panel */}
-          {scanResult && !isScanning && (
+          {scanState && !isScanning && (
             <section
               aria-label="Security scan report"
               className={`animate-view-enter space-y-5 rounded-2xl border p-5 sm:p-6 ${statusMeta.container}`}
@@ -559,33 +631,80 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                       {statusMeta.heading}
                     </h2>
                     <p className="text-xs text-[#CBD5E1] leading-relaxed">
-                      {scanResult.findings.length === 0
-                        ? 'No obvious credentials, tokens, emails, or flagged terms matched. Review context manually before sharing.'
-                        : `${scanResult.findings.length} ${
-                            scanResult.findings.length === 1 ? 'item' : 'items'
-                          } flagged at ${scanResult.scannedAt}. Review the highlighted text below before choosing how to proceed.`}
+                      {scanState.totalFindings === 0
+                        ? 'No obvious credentials, tokens, emails, or flagged terms matched in your headline or post body.'
+                        : `${scanState.totalFindings} ${
+                            scanState.totalFindings === 1 ? 'item' : 'items'
+                          } flagged across headline and post text at ${scanState.scannedAt}.`}
                     </p>
                   </div>
                 </div>
               </div>
 
-              {/* Highlighted original text snapshot */}
-              {scanResult.findings.length > 0 && (
+              {/* Highlighted headline if flagged */}
+              {scanState.headlineResult.findings.length > 0 && (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs text-[#94A3B8]">
-                    <span className="font-medium text-[#E2E8F0]">Highlighted scan view</span>
-                    <span>Red = confidential · Yellow = review</span>
-                  </div>
-                  <div className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-[#1F2B42] bg-[#06090F] p-4 text-sm leading-relaxed text-[#E2E8F0]">
-                    {renderHighlightedText(content, scanResult)}
+                  <span className="text-xs font-medium text-[#E2E8F0]">
+                    Highlighted headline
+                  </span>
+                  <div className="whitespace-pre-wrap break-words rounded-xl border border-[#1F2B42] bg-[#06090F] p-3.5 text-sm font-medium text-[#E2E8F0]">
+                    {renderHighlightedText(title, scanState.headlineResult)}
                   </div>
                 </div>
               )}
 
-              {/* Individual finding details */}
-              {scanResult.findings.length > 0 && (
+              {/* Highlighted body text */}
+              {scanState.bodyResult.findings.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs text-[#94A3B8]">
+                    <span className="font-medium text-[#E2E8F0]">Highlighted post text</span>
+                    <span>Red = confidential · Yellow = review</span>
+                  </div>
+                  <div className="max-h-60 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-[#1F2B42] bg-[#06090F] p-4 text-sm leading-relaxed text-[#E2E8F0]">
+                    {renderHighlightedText(content, scanState.bodyResult)}
+                  </div>
+                </div>
+              )}
+
+              {/* Individual finding details (headline + body) */}
+              {scanState.totalFindings > 0 && (
                 <div className="divide-y divide-[#1F2B42] rounded-xl border border-[#1F2B42] bg-[#06090F]/80 overflow-hidden">
-                  {scanResult.findings.map((finding) => (
+                  {scanState.headlineResult.findings.map((finding) => (
+                    <div
+                      key={`hl-${finding.id}`}
+                      className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 p-4"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-[#60A5FA]">
+                            Headline
+                          </span>
+                          <span
+                            className={`font-semibold ${
+                              finding.severity === 'high' ? 'text-rose-400' : 'text-amber-400'
+                            }`}
+                          >
+                            {finding.category}
+                          </span>
+                          <span aria-hidden="true" className="text-[#475569]">·</span>
+                          <code className="truncate max-w-[240px] font-mono text-[11px] text-white bg-[#111827] px-1.5 py-0.5 rounded">
+                            {finding.match}
+                          </code>
+                        </div>
+                        <p className="text-xs text-[#CBD5E1]">{finding.reason}</p>
+                        <p className="text-[11px] text-[#94A3B8]">{finding.warning}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveFindingFromField('headline', finding.id)}
+                        className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-[#1F2B42] bg-[#0C111C] px-2.5 py-1 text-[11px] font-medium text-[#CBD5E1] hover:border-rose-500/45 hover:text-rose-200 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Replace flagged
+                      </button>
+                    </div>
+                  ))}
+                  {scanState.bodyResult.findings.map((finding) => (
                     <div
                       key={finding.id}
                       className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 p-4"
@@ -607,10 +726,9 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                         <p className="text-xs text-[#CBD5E1]">{finding.reason}</p>
                         <p className="text-[11px] text-[#94A3B8]">{finding.warning}</p>
                       </div>
-
                       <button
                         type="button"
-                        onClick={() => handleRemoveFindingFromOriginal(finding.id)}
+                        onClick={() => handleRemoveFindingFromField('body', finding.id)}
                         className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-[#1F2B42] bg-[#0C111C] px-2.5 py-1 text-[11px] font-medium text-[#CBD5E1] hover:border-rose-500/45 hover:text-rose-200 transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <Trash2 className="h-3 w-3" />
@@ -643,7 +761,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
               </div>
 
               <p className="text-[11px] text-[#94A3B8] leading-relaxed">
-                {scanResult.disclaimer}
+                {scanState.disclaimer}
               </p>
             </section>
           )}
@@ -695,11 +813,11 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
                 <button
                   type="button"
-                  onClick={() => handleSave('published', true)}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#2E7BFF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D68EC] transition-colors cursor-pointer whitespace-nowrap"
+                  onClick={() => handleOpenFinalReview('enhanced')}
+                  className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-[#0A66C2] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0854A1] transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Send className="h-3.5 w-3.5" />
-                  Save enhanced to history
+                  <LinkedInLogo size={14} variant="white" />
+                  Review &amp; Publish to LinkedIn
                 </button>
                 <button
                   type="button"
@@ -732,16 +850,16 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
             </section>
           )}
 
-          {/* Save original controls */}
+          {/* Save & Publish controls */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#1F2B42] bg-[#0C111C] p-4">
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => handleSave('published', false)}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#2E7BFF]/55 bg-[#2E7BFF]/14 px-4 py-2 text-xs font-semibold text-[#93C5FD] hover:bg-[#2E7BFF] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                onClick={() => handleOpenFinalReview(enhancement ? 'enhanced' : 'original')}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#0A66C2] px-4 py-2 text-xs font-semibold text-white shadow-[0_6px_18px_-6px_rgba(10,102,194,0.8)] hover:bg-[#0854A1] transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Send className="h-3.5 w-3.5" />
-                Save original to history
+                <LinkedInLogo size={14} variant="white" />
+                Publish to LinkedIn
               </button>
               <button
                 type="button"
@@ -776,7 +894,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
         {/* Right sticky live LinkedIn preview */}
         <aside className="xl:col-span-5 space-y-3 xl:sticky xl:top-24">
           <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="font-medium text-[#E2E8F0]">LinkedIn feed preview</span>
+            <span className="font-medium text-[#E2E8F0]">Live post preview</span>
             {enhancement ? (
               <div className="flex items-center gap-1 rounded-lg border border-[#1F2B42] bg-[#0C111C] p-0.5">
                 <button
@@ -803,7 +921,7 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
                 </button>
               </div>
             ) : (
-              <span className="text-[#64748B]">Simulated card</span>
+              <span className="text-[#64748B]">Simulated LinkedIn card</span>
             )}
           </div>
 
@@ -822,7 +940,17 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
               </div>
             </div>
 
-            <div className={`px-5 pb-4 ${preferences.compactPreview ? 'text-xs' : 'text-sm'}`}>
+            <div className={`space-y-2 px-5 pb-4 ${preferences.compactPreview ? 'text-xs' : 'text-sm'}`}>
+              {title.trim() ? (
+                <h3 className="font-semibold leading-snug text-white">
+                  {title.trim()}
+                </h3>
+              ) : (
+                <p className="text-xs italic text-[#64748B]">
+                  Post headline will appear here…
+                </p>
+              )}
+
               {activePreviewText ? (
                 <p className="whitespace-pre-wrap break-words leading-relaxed text-[#E2E8F0]">
                   {activePreviewText}
@@ -834,13 +962,38 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
               )}
             </div>
 
-            {selectedImageUrl && (
-              <div className="border-y border-[#1F2B42]">
+            {/* Attached media preview preserving aspect ratios without distortion */}
+            {mediaItems.length === 1 && (
+              <div className="border-y border-[#1F2B42] bg-[#06090F]">
                 <SafeImage
-                  src={selectedImageUrl}
-                  alt={selectedImageTitle || 'Selected visual preview'}
-                  className="aspect-video w-full object-cover"
+                  src={mediaItems[0].url}
+                  alt={mediaItems[0].title}
+                  className="max-h-72 w-full object-contain"
                 />
+              </div>
+            )}
+
+            {mediaItems.length > 1 && (
+              <div className="grid grid-cols-2 gap-0.5 border-y border-[#1F2B42] bg-[#1F2B42]">
+                {mediaItems.slice(0, 4).map((media, idx) => (
+                  <div
+                    key={media.id}
+                    className={`relative aspect-video bg-[#06090F] overflow-hidden ${
+                      mediaItems.length === 3 && idx === 0 ? 'col-span-2' : ''
+                    }`}
+                  >
+                    <SafeImage
+                      src={media.url}
+                      alt={media.title}
+                      className="h-full w-full object-contain"
+                    />
+                    {idx === 3 && mediaItems.length > 4 && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/65 text-base font-semibold text-white">
+                        +{mediaItems.length - 4}
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
 
@@ -865,10 +1018,55 @@ export const CreatePostView: React.FC<CreatePostViewProps> = ({
           </div>
 
           <p className="text-[11px] text-[#64748B] leading-relaxed">
-            POSTLY never publishes directly to LinkedIn and never silently overwrites your original post text.
+            POSTLY scans your headline and post text only (not images) and never publishes to LinkedIn without your explicit final approval.
           </p>
         </aside>
       </div>
+
+      {reviewModalOpen && (
+        <FinalReviewModal
+          user={user}
+          title={title}
+          category={category}
+          originalContent={content}
+          enhancedContent={enhancement?.enhancedContent}
+          mediaItems={mediaItems}
+          selectedImageUrl={mediaItems[0]?.url}
+          selectedImageTitle={mediaItems[0]?.title}
+          initialSource={reviewInitialSource}
+          onClose={() => setReviewModalOpen(false)}
+          onPublished={(payload: {
+            title: string;
+            content: string;
+            category: PostCategory;
+            mediaItems?: MediaAttachment[];
+            selectedImageUrl?: string;
+            selectedImageTitle?: string;
+            securityStatus: SecurityStatus;
+            findingsCount: number;
+            receipt: LinkedInPublishReceipt;
+            aiEnhancedContent?: string;
+          }) => {
+            setReviewModalOpen(false);
+            onPublishPost({
+              id:
+                editingDraft?.status === 'draft' && editingDraft.id
+                  ? editingDraft.id
+                  : undefined,
+              title: payload.title,
+              content: payload.content,
+              category: payload.category,
+              hasCoverImage: Boolean(payload.mediaItems?.length || payload.selectedImageUrl),
+              selectedImageUrl: payload.selectedImageUrl,
+              selectedImageTitle: payload.selectedImageTitle,
+              mediaItems: payload.mediaItems,
+              securityStatus: payload.securityStatus,
+              findingsCount: payload.findingsCount,
+              aiEnhancedContent: payload.aiEnhancedContent,
+            });
+          }}
+        />
+      )}
     </div>
   );
 };

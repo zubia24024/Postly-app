@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Menu, Plus } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { BrandMark } from './components/BrandMark';
@@ -14,15 +14,16 @@ import { HelpSupportView } from './components/HelpSupportView';
 import { HistoryView } from './components/HistoryView';
 import { InspirationView } from './components/InspirationView';
 import { LibraryView } from './components/LibraryView';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastContainer';
 import { VerificationScreen } from './components/VerificationScreen';
-import { DEFAULT_USER } from './data/sampleData';
 import type {
   AuthStage,
   InspirationItem,
   LibraryTemplate,
+  MediaAttachment,
   NavSection,
   PostCategory,
   PostItem,
@@ -37,22 +38,20 @@ import {
   loadDemoSession,
   saveDemoSession,
 } from './utils/demoSession';
+import type { LinkedInProfile } from './utils/linkedinService';
 import {
-  loadAccounts,
   loadInspiration,
   loadPosts,
   loadPreferences,
   loadTemplates,
   loadUser,
   resetDemoWorkspace,
-  saveAccounts,
   saveInspiration,
   savePosts,
   savePreferences,
   saveStage,
   saveTemplates,
   saveUser,
-  type StoredAccount,
 } from './utils/storage';
 
 const SECTION_LABELS: Record<NavSection, string> = {
@@ -65,6 +64,30 @@ const SECTION_LABELS: Record<NavSection, string> = {
   settings: 'Settings',
   help: 'Help & Support',
 };
+
+const VALID_SECTIONS = new Set<NavSection>(Object.keys(SECTION_LABELS) as NavSection[]);
+
+function readSectionFromHash(): NavSection | null {
+  if (typeof window === 'undefined') return null;
+  const raw = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase();
+  return VALID_SECTIONS.has(raw as NavSection) ? (raw as NavSection) : null;
+}
+
+function writeSectionHash(section: NavSection, replace = false): void {
+  if (typeof window === 'undefined') return;
+  const targetHash = `#${section}`;
+  if (window.location.hash === targetHash) return;
+  if (replace) {
+    window.history.replaceState(null, '', targetHash);
+  } else {
+    window.history.pushState(null, '', targetHash);
+  }
+}
+
+function clearSectionHash(): void {
+  if (typeof window === 'undefined' || !window.location.hash) return;
+  window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+}
 
 function formatShortNow(): string {
   const now = new Date();
@@ -82,11 +105,9 @@ function formatShortDate(): string {
 export default function App() {
   const [initialSession] = useState(() => loadDemoSession());
   const [stage, setStage] = useState<AuthStage>(() => (initialSession ? 'app' : 'auth'));
-  const [authInitialMode, setAuthInitialMode] = useState<'signup' | 'login'>('signup');
   const [verifiedEmail, setVerifiedEmail] = useState<string>(
     () => initialSession?.email ?? loadUser().verifiedEmail
   );
-  const [accounts, setAccounts] = useState<StoredAccount[]>(() => loadAccounts());
   const [user, setUser] = useState<UserProfile>(() => {
     const storedUser = loadUser();
     if (!initialSession) return storedUser;
@@ -94,6 +115,7 @@ export default function App() {
       ...storedUser,
       name: initialSession.name,
       email: initialSession.email,
+      headline: initialSession.headline ?? storedUser.headline,
       verifiedEmail: initialSession.email,
     };
   });
@@ -102,13 +124,56 @@ export default function App() {
   const [inspiration, setInspiration] = useState<InspirationItem[]>(() => loadInspiration());
   const [preferences, setPreferences] = useState<WorkspacePreferences>(() => loadPreferences());
 
-  const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [activeSection, setActiveSection] = useState<NavSection>(
+    () => (initialSession ? readSectionFromHash() ?? 'dashboard' : 'dashboard')
+  );
+  const [returnToCreate, setReturnToCreate] = useState(false);
   const [editingDraft, setEditingDraft] = useState<PostItem | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
 
+  const navigateToSection = useCallback(
+    (
+      section: NavSection,
+      options?: { replaceHash?: boolean; keepReturnToCreate?: boolean }
+    ) => {
+      setActiveSection(section);
+      setMobileMenuOpen(false);
+      if (!options?.keepReturnToCreate) {
+        setReturnToCreate(false);
+      }
+      writeSectionHash(section, options?.replaceHash ?? false);
+    },
+    []
+  );
+
   useEffect(() => {
     saveStage(stage);
+  }, [stage]);
+
+  // Reset viewport scroll position when moving between pages or auth stages
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeSection, stage]);
+
+  // Keep activeSection synchronized with browser Back/Forward hash navigation
+  useEffect(() => {
+    if (stage !== 'app') return;
+    if (!readSectionFromHash()) {
+      writeSectionHash(activeSection, true);
+    }
+
+    const handleHashChange = () => {
+      const next = readSectionFromHash();
+      if (next) {
+        setActiveSection(next);
+        setMobileMenuOpen(false);
+        if (next !== 'inspiration') setReturnToCreate(false);
+      }
+    };
+
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
   }, [stage]);
 
   // Keep demo session synchronized across open tabs in the same browser
@@ -118,17 +183,23 @@ export default function App() {
       const nextSession = loadDemoSession();
       if (!nextSession) {
         setEditingDraft(null);
+        setReturnToCreate(false);
+        setMobileMenuOpen(false);
         setActiveSection('dashboard');
-        setAuthInitialMode('login');
+        clearSectionHash();
         setStage('auth');
       } else {
         setUser((prev) => ({
           ...prev,
           name: nextSession.name,
           email: nextSession.email,
+          headline: nextSession.headline ?? prev.headline,
           verifiedEmail: nextSession.email,
         }));
+        setReturnToCreate(false);
+        setMobileMenuOpen(false);
         setActiveSection('dashboard');
+        writeSectionHash('dashboard', true);
         setStage('app');
       }
     };
@@ -157,10 +228,6 @@ export default function App() {
     savePreferences(preferences);
   }, [preferences]);
 
-  useEffect(() => {
-    saveAccounts(accounts);
-  }, [accounts]);
-
   const pushToast = (message: string, variant: ToastNotice['variant'] = 'info') => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev.slice(-2), { id, message, variant }]);
@@ -182,7 +249,7 @@ export default function App() {
     }
   };
 
-  // Flow handlers: Welcome -> Sign-up/Login -> Dashboard
+  // Flow handlers: Welcome -> LinkedIn OAuth (simulated) -> Dashboard
   const handleVerified = (email: string) => {
     if (email) {
       setVerifiedEmail(email);
@@ -191,42 +258,48 @@ export default function App() {
     setStage('auth');
   };
 
-  const handleSignInSuccess = (account: StoredAccount) => {
-    saveDemoSession({ name: account.name, email: account.email });
+  const handleLinkedInConnected = (profile: LinkedInProfile) => {
+    saveDemoSession({
+      name: profile.name,
+      email: profile.email,
+      headline: profile.headline,
+      provider: 'linkedin-oauth-demo',
+    });
+    setVerifiedEmail(profile.email);
     setUser((prev) => ({
       ...prev,
-      name: account.name,
-      email: account.email,
-      headline: prev.headline || DEFAULT_USER.headline,
-      verifiedEmail: account.email,
+      name: profile.name,
+      email: profile.email,
+      headline: profile.headline,
+      verifiedEmail: profile.email,
     }));
+    setReturnToCreate(false);
+    setMobileMenuOpen(false);
     setActiveSection('dashboard');
+    writeSectionHash('dashboard', true);
     setStage('app');
-    pushToast(`Welcome back, ${account.name.split(' ')[0]}.`, 'success');
+    pushToast(`Connected as ${profile.name} (simulated LinkedIn session).`, 'success');
   };
 
-  const handleSignUpSuccess = (account: StoredAccount) => {
-    saveDemoSession({ name: account.name, email: account.email });
-    setAccounts((prev) => [...prev, account]);
-    setUser({
-      name: account.name,
-      email: account.email,
-      headline: 'Creator on Postly · Sharing practical notes & ideas',
-      verifiedEmail: account.email,
-      joinedDate: formatShortDate(),
-    });
+  const handleDisconnectAccount = () => {
+    clearDemoSession();
+    setEditingDraft(null);
+    setReturnToCreate(false);
+    setMobileMenuOpen(false);
     setActiveSection('dashboard');
-    setStage('app');
-    pushToast('Demo account created. Welcome to Postly.', 'success');
+    clearSectionHash();
+    pushToast('LinkedIn account disconnected.', 'info');
   };
 
   const handleLogout = () => {
     clearDemoSession();
     setEditingDraft(null);
+    setReturnToCreate(false);
+    setMobileMenuOpen(false);
     setActiveSection('dashboard');
-    setAuthInitialMode('login');
+    clearSectionHash();
     setStage('auth');
-    pushToast('Signed out of demo workspace.', 'info');
+    pushToast('LinkedIn account disconnected from demo workspace.', 'info');
   };
 
   // Post actions
@@ -238,6 +311,7 @@ export default function App() {
     hasCoverImage: boolean;
     selectedImageUrl?: string;
     selectedImageTitle?: string;
+    mediaItems?: MediaAttachment[];
     securityStatus: SecurityStatus;
     findingsCount: number;
     aiEnhancedContent?: string;
@@ -266,6 +340,7 @@ export default function App() {
         hasCoverImage: payload.hasCoverImage,
         selectedImageUrl: payload.selectedImageUrl,
         selectedImageTitle: payload.selectedImageTitle,
+        mediaItems: payload.mediaItems,
         securityStatus: payload.securityStatus,
         findingsCount: payload.findingsCount,
         aiEnhancedContent: payload.aiEnhancedContent,
@@ -286,6 +361,7 @@ export default function App() {
     hasCoverImage: boolean;
     selectedImageUrl?: string;
     selectedImageTitle?: string;
+    mediaItems?: MediaAttachment[];
     securityStatus: SecurityStatus;
     findingsCount: number;
     aiEnhancedContent?: string;
@@ -319,6 +395,7 @@ export default function App() {
         hasCoverImage: payload.hasCoverImage,
         selectedImageUrl: payload.selectedImageUrl,
         selectedImageTitle: payload.selectedImageTitle,
+        mediaItems: payload.mediaItems,
         securityStatus: payload.securityStatus,
         findingsCount: payload.findingsCount,
         aiEnhancedContent: payload.aiEnhancedContent,
@@ -333,7 +410,7 @@ export default function App() {
       setPosts((prev) => [newPost, ...prev]);
     }
     setEditingDraft(null);
-    setActiveSection('history');
+    navigateToSection('history');
     pushToast('Saved to Post History.', 'success');
   };
 
@@ -348,7 +425,7 @@ export default function App() {
     } else {
       setEditingDraft(post);
     }
-    setActiveSection('create');
+    navigateToSection('create');
   };
 
   const handlePublishDraftById = (id: string) => {
@@ -406,7 +483,7 @@ export default function App() {
     };
     setPosts((prev) => [reused, ...prev]);
     setEditingDraft(reused);
-    setActiveSection('create');
+    navigateToSection('create');
     pushToast('Opened copy inside Create Post.', 'info');
   };
 
@@ -426,7 +503,7 @@ export default function App() {
       updatedAt: `Today, ${formatShortNow()}`,
       hasCoverImage: false,
     });
-    setActiveSection('create');
+    navigateToSection('create');
     pushToast(`Loaded "${template.title}" template.`, 'info');
   };
 
@@ -465,21 +542,52 @@ export default function App() {
   };
 
   const handleUseInspiration = (item: InspirationItem, includeCaption: boolean) => {
-    setEditingDraft((prev) => ({
-      id: prev?.status === 'draft' && prev.id ? prev.id : '',
-      title: includeCaption ? item.title : prev?.title || item.title,
-      content: includeCaption ? item.sampleCaption : prev?.content || '',
-      category: includeCaption ? item.postCategory : prev?.category || item.postCategory,
-      status: 'draft',
-      updatedAt: `Today, ${formatShortNow()}`,
-      hasCoverImage: true,
-      selectedImageUrl: item.imageUrl,
-      selectedImageTitle: item.title,
-    }));
-    setActiveSection('create');
+    const nextAttachment: MediaAttachment = {
+      id: `media-gallery-${item.id}-${Date.now()}`,
+      url: item.imageUrl,
+      title: item.title,
+      source: 'gallery',
+      attribution: item.themeLabel || item.designStyle,
+    };
+
+    setEditingDraft((prev) => {
+      const existingMedia: MediaAttachment[] =
+        prev?.mediaItems && prev.mediaItems.length > 0
+          ? prev.mediaItems
+          : prev?.selectedImageUrl
+            ? [
+                {
+                  id: `media-prev-${prev.id || 'draft'}`,
+                  url: prev.selectedImageUrl,
+                  title: prev.selectedImageTitle || 'Attached visual',
+                  source: 'gallery',
+                },
+              ]
+            : [];
+
+      const alreadyIncluded = existingMedia.some((m) => m.url === item.imageUrl);
+      const mergedMedia = alreadyIncluded
+        ? existingMedia
+        : [...existingMedia, nextAttachment];
+
+      return {
+        id: prev?.status === 'draft' && prev.id ? prev.id : '',
+        title: includeCaption ? item.title : prev?.title || '',
+        content: includeCaption ? item.sampleCaption : prev?.content || '',
+        category: includeCaption ? item.postCategory : prev?.category || item.postCategory,
+        status: 'draft',
+        updatedAt: `Today, ${formatShortNow()}`,
+        hasCoverImage: true,
+        selectedImageUrl: mergedMedia[0]?.url ?? item.imageUrl,
+        selectedImageTitle: mergedMedia[0]?.title ?? item.title,
+        mediaItems: mergedMedia,
+        aiEnhancedContent: includeCaption ? undefined : prev?.aiEnhancedContent,
+      };
+    });
+    navigateToSection('create');
     pushToast(
       includeCaption
-        ? `Loaded visual and caption from "${item.title}".`
+        ? `Loaded design and caption from "${item.title}".`
         : `Attached "${item.title}" to your post.`,
       'success'
     );
@@ -506,12 +614,8 @@ export default function App() {
 
       {stage === 'auth' && (
         <AuthScreen
-          key={authInitialMode}
-          verifiedEmail={verifiedEmail}
-          accounts={accounts}
-          initialMode={authInitialMode}
-          onSignInSuccess={handleSignInSuccess}
-          onSignUpSuccess={handleSignUpSuccess}
+          onLinkedInConnected={handleLinkedInConnected}
+          onDisconnectAccount={handleDisconnectAccount}
           onBackToVerification={() => setStage('verify')}
         />
       )}
@@ -520,7 +624,7 @@ export default function App() {
         <div className="min-h-screen bg-[#06090F]">
           <Sidebar
             activeSection={activeSection}
-            onSelectSection={setActiveSection}
+            onSelectSection={(section) => navigateToSection(section)}
             onLogout={handleLogout}
             draftCount={drafts.length}
             isOpenMobile={mobileMenuOpen}
@@ -528,25 +632,38 @@ export default function App() {
             user={user}
           />
 
-          <div className="lg:pl-64 flex min-h-screen flex-col">
+          <div className="lg:pl-64 flex min-h-screen flex-col pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:pb-0">
             <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-[#1F2B42] bg-[#06090F]/90 px-4 sm:px-6 lg:px-10 backdrop-blur-md">
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(true)}
+                  aria-expanded={mobileMenuOpen}
+                  aria-controls="mobile-navigation-drawer"
                   aria-label="Open navigation menu"
                   className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#1F2B42] bg-[#0C111C] text-[#E2E8F0] hover:border-[#2E7BFF] lg:hidden cursor-pointer"
                 >
                   <Menu className="h-5 w-5" />
                 </button>
-                <div className="lg:hidden">
+                <button
+                  type="button"
+                  onClick={() => navigateToSection('dashboard')}
+                  aria-label="Go to Dashboard"
+                  className="lg:hidden focus:outline-none cursor-pointer"
+                >
                   <BrandMark compact />
-                </div>
+                </button>
                 <div className="flex items-center gap-2 text-sm min-w-0">
-                  <span className="hidden sm:inline text-[#64748B] whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => navigateToSection('dashboard')}
+                    className="hidden sm:inline text-[#64748B] hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+                  >
                     Postly
+                  </button>
+                  <span aria-hidden="true" className="hidden sm:inline text-[#334155]">
+                    /
                   </span>
-                  <span className="hidden sm:inline text-[#334155]">/</span>
                   <span className="truncate font-semibold text-white">
                     {SECTION_LABELS[activeSection]}
                   </span>
@@ -559,7 +676,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setEditingDraft(null);
-                      setActiveSection('create');
+                      navigateToSection('create');
                     }}
                     className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#2E7BFF] px-4 py-2 text-xs font-semibold text-white electric-glow transition-all hover:bg-[#1D68EC] cursor-pointer whitespace-nowrap shrink-0"
                   >
@@ -578,13 +695,10 @@ export default function App() {
               {activeSection === 'dashboard' && (
                 <DashboardHome
                   user={user}
-                  posts={posts}
-                  templates={templates}
-                  inspiration={inspiration}
-                  onNavigate={setActiveSection}
-                  onEditPost={handleEditPost}
-                  onUseTemplate={handleUseTemplate}
-                  onUseInspiration={handleUseInspiration}
+                  onCreatePost={() => {
+                    setEditingDraft(null);
+                    navigateToSection('create');
+                  }}
                 />
               )}
 
@@ -595,7 +709,23 @@ export default function App() {
                   editingDraft={editingDraft}
                   onSaveDraft={handleSaveDraft}
                   onPublishPost={handlePublishPost}
-                  onOpenInspiration={() => setActiveSection('inspiration')}
+                  onOpenInspiration={(snapshot) => {
+                    setEditingDraft({
+                      id: snapshot.id,
+                      title: snapshot.title,
+                      content: snapshot.content,
+                      category: snapshot.category,
+                      status: 'draft',
+                      updatedAt: `Today, ${formatShortNow()}`,
+                      hasCoverImage: snapshot.mediaItems.length > 0,
+                      selectedImageUrl: snapshot.mediaItems[0]?.url,
+                      selectedImageTitle: snapshot.mediaItems[0]?.title,
+                      mediaItems: snapshot.mediaItems,
+                      aiEnhancedContent: snapshot.aiEnhancedContent,
+                    });
+                    setReturnToCreate(true);
+                    navigateToSection('inspiration', { keepReturnToCreate: true });
+                  }}
                   onCopyText={handleCopyText}
                   onClearEditing={() => setEditingDraft(null)}
                 />
@@ -614,8 +744,12 @@ export default function App() {
                   onEditDraft={handleEditPost}
                   onUseInspiration={handleUseInspiration}
                   onToggleSaveInspiration={handleToggleInspirationSave}
-                  onOpenInspiration={() => setActiveSection('inspiration')}
+                  onOpenInspiration={() => navigateToSection('inspiration')}
                   onCopyText={handleCopyText}
+                  onCreateNew={() => {
+                    setEditingDraft(null);
+                    navigateToSection('create');
+                  }}
                 />
               )}
 
@@ -625,6 +759,9 @@ export default function App() {
                   user={user}
                   onToggleSave={handleToggleInspirationSave}
                   onUseVisual={handleUseInspiration}
+                  onBackToCreate={
+                    returnToCreate ? () => navigateToSection('create') : undefined
+                  }
                 />
               )}
 
@@ -637,7 +774,7 @@ export default function App() {
                   onDeleteDraft={handleDeletePost}
                   onCreateNew={() => {
                     setEditingDraft(null);
-                    setActiveSection('create');
+                    navigateToSection('create');
                   }}
                 />
               )}
@@ -648,6 +785,10 @@ export default function App() {
                   onReuseAsDraft={handleReuseAsDraft}
                   onDeletePost={handleDeletePost}
                   onCopyText={handleCopyText}
+                  onCreateNew={() => {
+                    setEditingDraft(null);
+                    navigateToSection('create');
+                  }}
                 />
               )}
 
@@ -658,7 +799,12 @@ export default function App() {
                   onUpdateUser={(next) => {
                     setUser(next);
                     if (loadDemoSession()) {
-                      saveDemoSession({ name: next.name, email: next.email });
+                      saveDemoSession({
+                        name: next.name,
+                        email: next.email,
+                        headline: next.headline,
+                        provider: 'linkedin-oauth-demo',
+                      });
                     }
                     pushToast('Profile settings saved.', 'success');
                   }}
@@ -667,12 +813,21 @@ export default function App() {
                   }}
                   onResetWorkspace={handleResetWorkspace}
                   onBackToVerification={() => setStage('verify')}
+                  onDisconnectLinkedIn={handleLogout}
                 />
               )}
 
               {activeSection === 'help' && <HelpSupportView defaultEmail={user.email} />}
             </main>
           </div>
+
+          <MobileBottomNav
+            activeSection={activeSection}
+            draftCount={drafts.length}
+            isDrawerOpen={mobileMenuOpen}
+            onSelectSection={(section) => navigateToSection(section)}
+            onOpenDrawer={() => setMobileMenuOpen(true)}
+          />
         </div>
       )}
 

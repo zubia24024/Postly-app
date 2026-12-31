@@ -1,182 +1,58 @@
 import React, { useState } from 'react';
-import { AlertCircle, ArrowLeft, Eye, EyeOff, Info } from 'lucide-react';
-import { DEFAULT_USER } from '../data/sampleData';
-import type { StoredAccount } from '../utils/storage';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Loader2,
+  ShieldCheck,
+  Unlink,
+} from 'lucide-react';
+import {
+  APPROVED_LINKEDIN_SCOPES,
+  simulateLinkedInOAuthConnect,
+  type LinkedInProfile,
+} from '../utils/linkedinService';
 import { BrandMark } from './BrandMark';
+import { LinkedInLogo } from './LinkedInLogo';
+import { SafeImage } from './SafeImage';
 
 interface AuthScreenProps {
-  verifiedEmail: string;
-  accounts: StoredAccount[];
-  initialMode?: AuthMode;
-  onSignInSuccess: (account: StoredAccount) => void;
-  onSignUpSuccess: (account: StoredAccount) => void;
+  onLinkedInConnected: (profile: LinkedInProfile) => void;
+  onDisconnectAccount: () => void;
   onBackToVerification: () => void;
-  onDemoSocialClick?: (provider: 'Google' | 'LinkedIn') => void;
 }
 
-type AuthMode = 'signup' | 'login';
-
-function isValidEmail(email: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
-}
-
-const GoogleLogo: React.FC = () => (
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    aria-hidden="true"
-    className="shrink-0"
-  >
-    <path
-      fill="#4285F4"
-      d="M23.49 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.44a5.51 5.51 0 0 1-2.39 3.62v3.01h3.87c2.26-2.08 3.57-5.15 3.57-8.84Z"
-    />
-    <path
-      fill="#34A853"
-      d="M12 24c3.24 0 5.96-1.07 7.95-2.89l-3.87-3.01c-1.07.72-2.45 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.25v3.11A12 12 0 0 0 12 24Z"
-    />
-    <path
-      fill="#FBBC05"
-      d="M5.25 14.28A7.2 7.2 0 0 1 4.87 12c0-.79.14-1.56.38-2.28V6.61H1.25A12 12 0 0 0 0 12c0 1.94.46 3.77 1.25 5.39l4-3.11Z"
-    />
-    <path
-      fill="#EA4335"
-      d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.23 0 12 0A12 12 0 0 0 1.25 6.61l4 3.11c.95-2.85 3.61-4.97 6.75-4.97Z"
-    />
-  </svg>
-);
-
-const LinkedInLogo: React.FC = () => (
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    aria-hidden="true"
-    className="shrink-0"
-  >
-    <rect width="24" height="24" rx="4" fill="#0A66C2" />
-    <path
-      fill="#FFFFFF"
-      d="M7.5 9.5H5v9h2.5v-9ZM6.25 5.5A1.45 1.45 0 1 0 6.25 8.4a1.45 1.45 0 0 0 0-2.9ZM19 13.34c0-2.74-1.46-4.02-3.41-4.02-1.57 0-2.27.86-2.66 1.47V9.5h-2.5c.03.75 0 9 0 9h2.5v-5.03c0-.27.02-.54.1-.73.22-.54.71-1.1 1.54-1.1 1.09 0 1.53.83 1.53 2.04v4.82H19v-5.16Z"
-    />
-  </svg>
-);
+type ConnectionState = 'idle' | 'connecting' | 'connected';
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
-  verifiedEmail,
-  accounts,
-  initialMode = 'signup',
-  onSignInSuccess,
-  onSignUpSuccess,
+  onLinkedInConnected,
+  onDisconnectAccount,
   onBackToVerification,
-  onDemoSocialClick,
 }) => {
-  const [mode, setMode] = useState<AuthMode>(initialMode);
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState(verifiedEmail || '');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState('');
-  const [socialNotice, setSocialNotice] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const [connectionState, setConnectionState] = useState<ConnectionState>('idle');
+  const [connectedProfile, setConnectedProfile] = useState<LinkedInProfile | null>(null);
 
-  const switchMode = (nextMode: AuthMode) => {
-    setMode(nextMode);
-    setError('');
-    setSocialNotice('');
-    setPassword('');
-    setShowPassword(false);
+  const handleContinueWithLinkedIn = async () => {
+    setConnectionState('connecting');
+    const profile = await simulateLinkedInOAuthConnect();
+    setConnectedProfile(profile);
+    setConnectionState('connected');
   };
 
-  const handleUseDemoLogin = () => {
-    setMode('login');
-    setEmail(DEFAULT_USER.email);
-    setPassword('Password123');
-    setError('');
-    setSocialNotice('');
+  const handleDisconnect = () => {
+    setConnectedProfile(null);
+    setConnectionState('idle');
+    onDisconnectAccount();
   };
 
-  const handleSocialDemo = (provider: 'Google' | 'LinkedIn') => {
-    setError('');
-    const note = `${provider} sign-in is a demonstration button only — real ${provider} authentication is not connected in this prototype.`;
-    setSocialNotice(note);
-    onDemoSocialClick?.(provider);
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setSocialNotice('');
-
-    const trimmedEmail = email.trim().toLowerCase();
-
-    if (mode === 'signup') {
-      if (name.trim().length < 2) {
-        setError('Please enter your full name (at least 2 characters).');
-        return;
-      }
-      if (!trimmedEmail || !isValidEmail(trimmedEmail)) {
-        setError('Please enter a valid email address.');
-        return;
-      }
-      if (password.length < 6) {
-        setError('Password must be at least 6 characters.');
-        return;
-      }
-      const existing = accounts.find((acc) => acc.email.toLowerCase() === trimmedEmail);
-      if (existing) {
-        setError('An account with this email already exists. Try logging in instead.');
-        return;
-      }
-
-      setSubmitting(true);
-      window.setTimeout(() => {
-        setSubmitting(false);
-        onSignUpSuccess({
-          name: name.trim(),
-          email: trimmedEmail,
-          password,
-        });
-      }, 300);
-      return;
-    }
-
-    if (!trimmedEmail || !isValidEmail(trimmedEmail)) {
-      setError('Please enter a valid email address.');
-      return;
-    }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
-      return;
-    }
-
-    setSubmitting(true);
-    window.setTimeout(() => {
-      const matched = accounts.find((acc) => acc.email.toLowerCase() === trimmedEmail);
-      if (matched && matched.password !== password) {
-        setSubmitting(false);
-        setError('Incorrect password for this demo account.');
-        return;
-      }
-
-      setSubmitting(false);
-      onSignInSuccess(
-        matched ?? {
-          name: trimmedEmail
-            .split('@')[0]
-            .replace(/[._-]+/g, ' ')
-            .replace(/\b\w/g, (ch) => ch.toUpperCase()),
-          email: trimmedEmail,
-          password,
-        }
-      );
-    }, 300);
+  const handleEnterWorkspace = () => {
+    if (!connectedProfile) return;
+    onLinkedInConnected(connectedProfile);
   };
 
   return (
     <div className="animate-fade-in relative flex min-h-screen w-full flex-col justify-between overflow-hidden bg-[#06090F] px-4 py-5 sm:px-8 sm:py-6 text-[#F8FAFC]">
-      {/* Subtle midnight ambient background */}
+      {/* Subtle midnight electric blue glow */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute left-1/2 top-0 h-[360px] w-[560px] -translate-x-1/2 rounded-full bg-[#2E7BFF]/10 blur-[120px]"
@@ -201,207 +77,144 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </button>
       </header>
 
-      {/* Compact centered authentication card */}
-      <main className="relative z-10 mx-auto my-6 w-full max-w-[400px]">
+      {/* Compact centered LinkedIn-only authentication card */}
+      <main className="relative z-10 mx-auto my-6 w-full max-w-[420px]">
         <div className="rounded-2xl border border-[#1F2B42] bg-[#0C111C]/95 p-6 sm:p-7 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.85)] backdrop-blur-sm">
-          {/* Heading */}
-          <div className="mb-5 text-center">
-            <h1 className="font-display text-lg sm:text-[19px] font-semibold tracking-[0.03em] text-white">
-              {mode === 'signup' ? 'SIGN UP TO GET STARTED' : 'LOGIN TO POSTLY'}
-            </h1>
-            <p className="mt-1.5 text-xs text-[#94A3B8]">
-              {mode === 'signup'
-                ? 'Create your workspace account in seconds.'
-                : 'Enter your email and password to continue.'}
-            </p>
-          </div>
-
-          {/* Form */}
-          <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
-            {mode === 'signup' && (
-              <div className="space-y-1">
-                <label
-                  htmlFor="auth-name"
-                  className="block text-xs font-medium text-[#CBD5E1]"
-                >
-                  Full Name
-                </label>
-                <input
-                  id="auth-name"
-                  type="text"
-                  autoComplete="name"
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    if (error) setError('');
-                  }}
-                  placeholder="Alex Rivera"
-                  className="h-10 w-full rounded-lg border border-[#1F2B42] bg-[#06090F] px-3.5 text-[13px] text-white placeholder-[#64748B] transition-colors focus:border-[#2E7BFF] focus:outline-none focus:ring-2 focus:ring-[#2E7BFF]/20"
-                />
+          {connectionState === 'idle' && (
+            <div className="space-y-5">
+              <div className="space-y-2 text-center">
+                <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-[#0A66C2]/40 bg-[#0A66C2]/15">
+                  <LinkedInLogo size={22} />
+                </div>
+                <h1 className="font-display text-xl font-semibold tracking-tight text-white">
+                  Connect your LinkedIn account
+                </h1>
+                <p className="text-xs leading-relaxed text-[#94A3B8]">
+                  Sign in with LinkedIn to access POSTLY, scan drafts for confidential details, and review posts before sharing.
+                </p>
               </div>
-            )}
 
-            <div className="space-y-1">
-              <label
-                htmlFor="auth-email"
-                className="block text-xs font-medium text-[#CBD5E1]"
+              <button
+                type="button"
+                onClick={handleContinueWithLinkedIn}
+                className="flex h-11 w-full items-center justify-center gap-2.5 rounded-xl bg-[#0A66C2] px-5 text-sm font-semibold text-white shadow-[0_8px_24px_-8px_rgba(10,102,194,0.75)] transition-all duration-150 hover:bg-[#0854A1] cursor-pointer whitespace-nowrap"
               >
-                Email Address
-              </label>
-              <input
-                id="auth-email"
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  if (error) setError('');
-                }}
-                placeholder="you@company.com"
-                className="h-10 w-full rounded-lg border border-[#1F2B42] bg-[#06090F] px-3.5 text-[13px] text-white placeholder-[#64748B] transition-colors focus:border-[#2E7BFF] focus:outline-none focus:ring-2 focus:ring-[#2E7BFF]/20"
-              />
-            </div>
+                <LinkedInLogo size={18} variant="white" />
+                <span>Continue with LinkedIn</span>
+              </button>
 
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label
-                  htmlFor="auth-password"
-                  className="block text-xs font-medium text-[#CBD5E1]"
-                >
-                  Password
-                </label>
-                {mode === 'login' && (
-                  <button
-                    type="button"
-                    onClick={handleUseDemoLogin}
-                    className="text-[11px] font-medium text-[#60A5FA] hover:text-[#93C5FD] transition-colors cursor-pointer"
-                  >
-                    Fill demo login
-                  </button>
-                )}
+              {/* Transparent OAuth permissions preview */}
+              <div className="space-y-2.5 rounded-xl border border-[#1F2B42] bg-[#06090F]/80 p-4">
+                <div className="flex items-center gap-2 text-xs font-medium text-[#E2E8F0]">
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#60A5FA]" />
+                  <span>Approved OAuth permissions (planned integration)</span>
+                </div>
+                <ul className="space-y-1.5">
+                  {APPROVED_LINKEDIN_SCOPES.map((item) => (
+                    <li
+                      key={item.scope}
+                      className="flex items-center justify-between gap-3 text-[11px] text-[#94A3B8]"
+                    >
+                      <span>{item.label}</span>
+                      <code className="shrink-0 font-mono text-[10px] text-[#60A5FA]">
+                        {item.scope}
+                      </code>
+                    </li>
+                  ))}
+                </ul>
               </div>
-              <div className="relative">
-                <input
-                  id="auth-password"
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                  value={password}
-                  onChange={(e) => {
-                    setPassword(e.target.value);
-                    if (error) setError('');
-                  }}
-                  placeholder="At least 6 characters"
-                  className="h-10 w-full rounded-lg border border-[#1F2B42] bg-[#06090F] pl-3.5 pr-10 text-[13px] text-white placeholder-[#64748B] transition-colors focus:border-[#2E7BFF] focus:outline-none focus:ring-2 focus:ring-[#2E7BFF]/20"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-[#64748B] transition-colors hover:bg-[#172033] hover:text-white cursor-pointer"
-                >
-                  {showPassword ? (
-                    <EyeOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Eye className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              </div>
-            </div>
 
-            {error && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 leading-snug"
-              >
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="mt-1 flex h-10 w-full items-center justify-center rounded-lg bg-[#2E7BFF] px-4 text-[13px] font-semibold text-white shadow-[0_0_22px_-6px_rgba(46,123,255,0.65)] transition-all duration-150 hover:bg-[#1D68EC] disabled:opacity-60 cursor-pointer whitespace-nowrap"
-            >
-              {submitting
-                ? mode === 'signup'
-                  ? 'Creating account…'
-                  : 'Logging in…'
-                : mode === 'signup'
-                  ? 'Sign Up'
-                  : 'Login'}
-            </button>
-          </form>
-
-          {/* Switch between Sign-up & Login */}
-          <p className="mt-4 text-center text-xs text-[#94A3B8]">
-            {mode === 'signup' ? (
-              <>
-                Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => switchMode('login')}
-                  className="font-semibold text-[#60A5FA] transition-colors hover:text-[#93C5FD] cursor-pointer"
-                >
-                  LOGIN
-                </button>
-              </>
-            ) : (
-              <>
-                Don&apos;t have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => switchMode('signup')}
-                  className="font-semibold text-[#60A5FA] transition-colors hover:text-[#93C5FD] cursor-pointer"
-                >
-                  SIGN UP
-                </button>
-              </>
-            )}
-          </p>
-
-          {/* OR separator */}
-          <div className="my-5 flex items-center gap-3">
-            <span className="h-px flex-1 bg-[#1F2B42]" aria-hidden="true" />
-            <span className="text-[11px] font-medium tracking-wider text-[#64748B]">OR</span>
-            <span className="h-px flex-1 bg-[#1F2B42]" aria-hidden="true" />
-          </div>
-
-          {/* Social demo buttons */}
-          <div className="space-y-2.5">
-            <button
-              type="button"
-              onClick={() => handleSocialDemo('Google')}
-              className="flex h-10 w-full items-center justify-center gap-2.5 rounded-lg border border-[#1F2B42] bg-[#06090F] px-4 text-[13px] font-medium text-[#E2E8F0] transition-colors hover:border-[#2B3B5A] hover:bg-[#111827] hover:text-white cursor-pointer whitespace-nowrap"
-            >
-              <GoogleLogo />
-              <span>Continue with Google</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleSocialDemo('LinkedIn')}
-              className="flex h-10 w-full items-center justify-center gap-2.5 rounded-lg border border-[#1F2B42] bg-[#06090F] px-4 text-[13px] font-medium text-[#E2E8F0] transition-colors hover:border-[#2B3B5A] hover:bg-[#111827] hover:text-white cursor-pointer whitespace-nowrap"
-            >
-              <LinkedInLogo />
-              <span>Continue with LinkedIn</span>
-            </button>
-          </div>
-
-          {socialNotice && (
-            <div
-              role="status"
-              className="mt-3.5 flex items-start gap-2 rounded-lg border border-[#2E7BFF]/30 bg-[#2E7BFF]/10 px-3 py-2 text-[11px] leading-snug text-[#BFDBFE]"
-            >
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#60A5FA]" />
-              <span>{socialNotice}</span>
+              <p className="text-center text-[11px] leading-relaxed text-[#64748B]">
+                Simulated OAuth prototype · Real LinkedIn API integration is not configured yet. POSTLY never asks for your LinkedIn password.
+              </p>
             </div>
           )}
 
-          {/* Honest prototype note */}
-          <p className="mt-5 text-center text-[11px] leading-relaxed text-[#64748B]">
-            Demo prototype · Social buttons and accounts are simulated locally.
-          </p>
+          {connectionState === 'connecting' && (
+            <div className="animate-view-enter flex flex-col items-center justify-center py-8 text-center space-y-4">
+              <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl border border-[#0A66C2]/40 bg-[#0A66C2]/15">
+                <LinkedInLogo size={26} />
+                <Loader2 className="absolute -bottom-1.5 -right-1.5 h-5 w-5 animate-spin rounded-full bg-[#0C111C] p-0.5 text-[#60A5FA]" />
+              </div>
+
+              <div className="space-y-1">
+                <h2 className="font-display text-lg font-semibold text-white">
+                  Connecting with LinkedIn…
+                </h2>
+                <p className="text-xs text-[#94A3B8]">
+                  Simulating OAuth consent handshake. No passwords are requested.
+                </p>
+              </div>
+
+              <div className="h-1 w-44 overflow-hidden rounded-full bg-[#151D2E]">
+                <div className="animate-scan-sweep h-full w-1/3 rounded-full bg-[#0A66C2]" />
+              </div>
+            </div>
+          )}
+
+          {connectionState === 'connected' && connectedProfile && (
+            <div className="animate-view-enter space-y-5">
+              <div className="space-y-2 text-center">
+                <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-500/35 bg-emerald-500/12 text-emerald-400">
+                  <CheckCircle2 className="h-5 w-5" />
+                </div>
+                <h2 className="font-display text-xl font-semibold text-white">
+                  LinkedIn account connected
+                </h2>
+                <p className="text-xs text-[#94A3B8]">
+                  Simulated OAuth connection successful. Review the sample profile below to continue.
+                </p>
+              </div>
+
+              {/* Sample connected LinkedIn profile card */}
+              <div className="flex items-center gap-3.5 rounded-xl border border-[#1F2B42] bg-[#06090F] p-4">
+                <SafeImage
+                  src={connectedProfile.avatarUrl}
+                  alt={connectedProfile.name}
+                  fallbackLabel={connectedProfile.name.slice(0, 2).toUpperCase()}
+                  className="h-12 w-12 shrink-0 rounded-full object-cover border border-[#2B3B5A]"
+                />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <p className="truncate text-sm font-semibold text-white">
+                      {connectedProfile.name}
+                    </p>
+                    <LinkedInLogo size={14} />
+                  </div>
+                  <p className="line-clamp-1 text-xs text-[#94A3B8]">
+                    {connectedProfile.headline}
+                  </p>
+                  <p className="font-mono text-[11px] text-[#64748B]">
+                    {connectedProfile.profileHandle}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={handleEnterWorkspace}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#2E7BFF] px-5 text-sm font-semibold text-white electric-glow transition-all hover:bg-[#1D68EC] cursor-pointer whitespace-nowrap"
+                >
+                  <span>Enter POSTLY Dashboard</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDisconnect}
+                  className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#1F2B42] bg-transparent px-4 text-xs font-medium text-[#94A3B8] transition-colors hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-200 cursor-pointer whitespace-nowrap"
+                >
+                  <Unlink className="h-3.5 w-3.5" />
+                  <span>Disconnect account</span>
+                </button>
+              </div>
+
+              <p className="text-center text-[11px] leading-relaxed text-[#64748B]">
+                Demo connection only · Not linked to a live LinkedIn account.
+              </p>
+            </div>
+          )}
         </div>
       </main>
 

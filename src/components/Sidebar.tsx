@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   BookmarkCheck,
   Clock,
@@ -57,6 +57,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
   user,
 }) => {
+  useEffect(() => {
+    if (!isOpenMobile) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onCloseMobile();
+    };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpenMobile, onCloseMobile]);
+
   const handleSelect = (section: NavSection) => {
     onSelectSection(section);
     onCloseMobile();
@@ -69,6 +83,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={() => handleSelect('dashboard')}
+            aria-label="Go to Dashboard"
             className="focus:outline-none cursor-pointer"
           >
             <BrandMark />
@@ -173,6 +188,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <button
           type="button"
           onClick={() => handleSelect('settings')}
+          aria-label="Open account settings"
           className="flex w-full items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-[#111827] cursor-pointer"
         >
           <SafeImage
@@ -197,13 +213,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </aside>
 
       {isOpenMobile && (
-        <div className="fixed inset-0 z-50 lg:hidden">
+        <div
+          id="mobile-navigation-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+          className="fixed inset-0 z-50 lg:hidden"
+        >
           <div
             aria-hidden="true"
             onClick={onCloseMobile}
             className="absolute inset-0 bg-black/70 backdrop-blur-sm transition-opacity"
           />
-          <aside className="relative z-10 h-full w-72 max-w-[82vw] shadow-2xl">
+          <aside className="relative z-10 h-full w-72 max-w-[82vw] shadow-2xl overflow-y-auto">
             {renderNavContent()}
           </aside>
         </div>

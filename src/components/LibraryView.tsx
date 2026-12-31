@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bookmark,
   Copy,
@@ -37,6 +37,7 @@ interface LibraryViewProps {
   onToggleSaveInspiration: (id: string) => void;
   onOpenInspiration: () => void;
   onCopyText: (text: string, label?: string) => void;
+  onCreateNew?: () => void;
 }
 
 type LibraryTab = 'templates' | 'drafts' | 'saved' | 'designs';
@@ -62,6 +63,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onToggleSaveInspiration,
   onOpenInspiration,
   onCopyText,
+  onCreateNew,
 }) => {
   const [activeTab, setActiveTab] = useState<LibraryTab>('templates');
   const [search, setSearch] = useState('');
@@ -72,6 +74,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [newContent, setNewContent] = useState('');
   const [formError, setFormError] = useState('');
   const [previewItem, setPreviewItem] = useState<LibraryTemplate | null>(null);
+
+  useEffect(() => {
+    if (!previewItem) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPreviewItem(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [previewItem]);
 
   const query = search.trim().toLowerCase();
 
@@ -381,7 +392,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {activeTab === 'drafts' && (
         <div className="divide-y divide-[#1F2B42] rounded-2xl border border-[#1F2B42] bg-[#0C111C] overflow-hidden">
           {filteredDrafts.length === 0 ? (
-            <p className="p-8 text-center text-sm text-[#94A3B8]">No saved drafts yet.</p>
+            <div className="p-8 text-center space-y-3">
+              <p className="text-sm text-[#94A3B8]">
+                {drafts.length === 0 ? 'No saved drafts yet.' : 'No drafts match your search.'}
+              </p>
+              {drafts.length === 0 && onCreateNew && (
+                <button
+                  type="button"
+                  onClick={onCreateNew}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#2E7BFF] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D68EC] cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Create New Post
+                </button>
+              )}
+            </div>
           ) : (
             filteredDrafts.map((draft) => (
               <div
@@ -420,7 +445,23 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       {activeTab === 'saved' && (
         <div className="divide-y divide-[#1F2B42] rounded-2xl border border-[#1F2B42] bg-[#0C111C] overflow-hidden">
           {filteredSavedPosts.length === 0 ? (
-            <p className="p-8 text-center text-sm text-[#94A3B8]">No previously saved posts yet.</p>
+            <div className="p-8 text-center space-y-3">
+              <p className="text-sm text-[#94A3B8]">
+                {savedPosts.length === 0
+                  ? 'No previously saved posts yet.'
+                  : 'No saved posts match your search.'}
+              </p>
+              {savedPosts.length === 0 && onCreateNew && (
+                <button
+                  type="button"
+                  onClick={onCreateNew}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#2E7BFF] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D68EC] cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Create New Post
+                </button>
+              )}
+            </div>
           ) : (
             filteredSavedPosts.map((post) => (
               <div
@@ -534,24 +575,33 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <p className="max-h-[50vh] overflow-y-auto whitespace-pre-wrap rounded-xl border border-[#1F2B42] bg-[#06090F] p-4 text-sm leading-relaxed text-[#E2E8F0]">
               {previewItem.content}
             </p>
-            <div className="flex items-center justify-end gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <button
                 type="button"
-                onClick={() => onCopyText(previewItem.content, 'Template copied')}
-                className="min-h-[38px] rounded-xl border border-[#1F2B42] px-4 py-2 text-xs font-medium text-[#CBD5E1] hover:text-white cursor-pointer"
+                onClick={() => setPreviewItem(null)}
+                className="min-h-[38px] rounded-xl border border-[#1F2B42] px-4 py-2 text-xs font-medium text-[#94A3B8] hover:text-white cursor-pointer"
               >
-                Copy text
+                Close
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onUseTemplate(previewItem);
-                  setPreviewItem(null);
-                }}
-                className="min-h-[38px] rounded-xl bg-[#2E7BFF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D68EC] cursor-pointer"
-              >
-                Use template
-              </button>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => onCopyText(previewItem.content, 'Template copied')}
+                  className="min-h-[38px] rounded-xl border border-[#1F2B42] px-4 py-2 text-xs font-medium text-[#CBD5E1] hover:text-white cursor-pointer"
+                >
+                  Copy text
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUseTemplate(previewItem);
+                    setPreviewItem(null);
+                  }}
+                  className="min-h-[38px] rounded-xl bg-[#2E7BFF] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D68EC] cursor-pointer"
+                >
+                  Use template
+                </button>
+              </div>
             </div>
           </div>
         </div>
